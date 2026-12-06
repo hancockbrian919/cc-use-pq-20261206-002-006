@@ -1,5 +1,7 @@
 import { insist, stable } from '../protocol/value.js';
+import { deployAuthorization } from '../programme/deployment.js';
 import { loadEdition } from '../programme/edition.js';
+import { frameAt, framesEqual, qualifiedAt } from '../programme/versions.js';
 import { verifyAudit } from './audit.js';
 
 function agreement(value, message) {
@@ -21,7 +23,7 @@ function verifiedActor(trust, room, entry, blocked, roles) {
 }
 
 const eventRoles = Object.freeze({ draft: 'writer', publish: 'reviewer', reject: 'reviewer',
-  withdraw: 'operator', 'access-blocked': 'operator' });
+  withdraw: 'operator', 'access-blocked': 'operator', trial: 'player', deploy: 'operator' });
 
 function reviewedAt(q, room, cue, revision) {
   const entry = q.get('SELECT decided FROM reviews WHERE room=? AND cue=? AND revision=?', room, cue, revision);
@@ -70,10 +72,49 @@ function verifyOperation(q, room, entry) {
     info.result === stable(entry.details.result), 'Recorded operation differs from its original result');
 }
 
+function storedFrame(value) {
+  return value === null ? null : stable(value);
+}
+
+function confirmTrial(q, trust, room, entry, headSoFar) {
+  const details = entry.details;
+  const row = q.get('SELECT * FROM trials WHERE room=? AND number=?', room, entry.number);
+  agreement(row && row.name === entry.reference && row.sequence === details.sequence &&
+    row.position === details.position && row.outcome === details.outcome && row.actor === entry.actor &&
+    row.occurred === entry.occurred && row.observed === storedFrame(details.observed) &&
+    row.expected === storedFrame(details.expected), 'Trial record differs from its ledger event');
+  agreement(Number.isSafeInteger(details.sequence) && details.sequence >= 0 && details.sequence <= headSoFar &&
+    Number.isSafeInteger(details.position) && details.position >= 0 &&
+    details.position <= trust.rooms.get(room).durationMs, 'Trial references a version or time that did not exist');
+  const expected = frameAt(q, room, details.sequence, details.position);
+  agreement(stable(expected) === stable(details.expected) &&
+    (framesEqual(details.observed, expected) ? 'shown' : 'failed') === details.outcome,
+  'Trial evidence does not match the recorded version content');
+  return { outcome: details.outcome, number: entry.number };
+}
+
+function confirmDeploy(q, room, entry, view) {
+  const details = entry.details;
+  const row = q.get('SELECT * FROM deploys WHERE room=? AND number=?', room, entry.number);
+  agreement(row && row.name === entry.reference && row.previous === details.from && row.position === details.to &&
+    row.path === details.path && (row.trial ?? null) === details.trial && row.actor === entry.actor &&
+    row.occurred === entry.occurred, 'Deployment record differs from its ledger event');
+  agreement(Number.isSafeInteger(details.to) && details.to >= 0 && details.to <= view.head,
+    'Deployment references a version not yet published');
+  const auth = deployAuthorization(view, entry.reference, details.to);
+  const effective = view.positionOf(entry.reference) ?? view.head;
+  agreement(auth !== null && auth.path === details.path && (auth.trial ?? null) === details.trial &&
+    details.from === effective, 'Deployment was not authorized by the recorded evidence');
+}
+
 export function reconcile(q, trust, room, anchor) {
   const cues = new Map();
   const blocked = new Set();
-  const totals = { editions: 0, reviews: 0, operations: 0, sequence: 0 };
+  const positions = new Map();
+  const usedPositions = new Map();
+  const trialOutcomes = new Map();
+  const withdrawn = new Set();
+  const totals = { editions: 0, reviews: 0, operations: 0, sequence: 0, trials: 0, deploys: 0 };
   const verified = verifyAudit(q, room, anchor, entry => {
     const current = cues.get(entry.reference);
     verifiedActor(trust, room, entry, blocked, eventRoles);
@@ -101,6 +142,29 @@ export function reconcile(q, trust, room, anchor) {
           'Withdrawal was not for the published edition');
         verifyPosition(q, room, entry, ++totals.sequence, null);
         current.published = null;
+        withdrawn.add(entry.reference + ':' + entry.details.revision);
+        break;
+      }
+      case 'trial': {
+        const recorded = confirmTrial(q, trust, room, entry, totals.sequence);
+        if (!trialOutcomes.has(entry.reference)) trialOutcomes.set(entry.reference, new Map());
+        trialOutcomes.get(entry.reference).set(entry.details.sequence, recorded);
+        totals.trials++;
+        break;
+      }
+      case 'deploy': {
+        const view = {
+          head: totals.sequence,
+          positionOf: group => positions.get(group),
+          latestTrial: (group, sequence) => trialOutcomes.get(group)?.get(sequence),
+          qualified: sequence => qualifiedAt(q, room, sequence, totals.sequence),
+          used: (group, sequence) => usedPositions.get(group)?.has(sequence) ?? false,
+        };
+        confirmDeploy(q, room, entry, view);
+        positions.set(entry.reference, entry.details.to);
+        if (!usedPositions.has(entry.reference)) usedPositions.set(entry.reference, new Set());
+        usedPositions.get(entry.reference).add(entry.details.to);
+        totals.deploys++;
         break;
       }
       case 'access-blocked':
@@ -108,7 +172,8 @@ export function reconcile(q, trust, room, anchor) {
         break;
       case 'operation':
         agreement(historicalGrant(trust, room, entry.actor,
-          { draft: 'writer', decide: 'reviewer', withdraw: 'operator', block: 'operator' }[entry.details.action],
+          { draft: 'writer', decide: 'reviewer', withdraw: 'operator', block: 'operator',
+            trial: 'player', deploy: 'operator' }[entry.details.action],
           entry.occurred, blocked), 'Operation record does not have its original role');
         verifyOperation(q, room, entry);
         totals.operations++;
@@ -122,11 +187,17 @@ export function reconcile(q, trust, room, anchor) {
     const known = cues.get(row.cue);
     return known?.latest === row.latest && known.published === row.published;
   }), 'Current cue state does not match recorded decisions');
+  const groupRows = q.all('SELECT name,position FROM device_groups WHERE room=?', room);
+  agreement(groupRows.length === positions.size &&
+    groupRows.every(row => positions.get(row.name) === row.position),
+  'Current device group positions do not match recorded deployments');
   const counts = {
     editions: q.get('SELECT count(*) AS n FROM editions WHERE room=?', room).n,
     reviews: q.get('SELECT count(*) AS n FROM reviews WHERE room=?', room).n,
     operations: q.get('SELECT count(*) AS n FROM operations WHERE room=?', room).n,
     sequence: q.get('SELECT count(*) AS n FROM output WHERE room=?', room).n,
+    trials: q.get('SELECT count(*) AS n FROM trials WHERE room=?', room).n,
+    deploys: q.get('SELECT count(*) AS n FROM deploys WHERE room=?', room).n,
   };
   agreement(blocked.size === q.get('SELECT count(*) AS n FROM blocked WHERE room=?', room).n &&
     stable(counts) === stable(totals) && q.get('SELECT sequence FROM rooms WHERE name=?', room)?.sequence === totals.sequence,

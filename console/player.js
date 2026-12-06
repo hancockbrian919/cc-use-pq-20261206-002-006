@@ -41,9 +41,14 @@ function apply(previous, raw, room, directory) {
   insist(raw?.room === room.id, 'player-room', 'Gateway returned a different room');
   if (raw.mode === 'replace') {
     shape(raw, ['room', 'mode', 'reason', 'cursor', 'captions'], 'playback replacement');
-    insist(raw.reason === (previous ? 'behind-window' : 'initial'), 'player-mode', 'Unexpected playback replacement');
+    insist(raw.reason === (previous ? 'behind-window' : 'initial') || (previous && raw.reason === 'rollback'),
+      'player-mode', 'Unexpected playback replacement');
     const head = cursor(raw.cursor, directory, room.id);
-    insist(!previous || head.after > previous.cursor.after, 'player-regression', 'Replacement is older than local playback');
+    if (raw.reason === 'rollback') {
+      insist(previous && head.after < previous.cursor.after, 'player-regression', 'Rollback is not behind local playback');
+    } else {
+      insist(!previous || head.after > previous.cursor.after, 'player-regression', 'Replacement is older than local playback');
+    }
     return { directory, room: room.id, cursor: head, captions: ordered(list(raw.captions, 0, 512, 'playback captions')
       .map(item => caption(item, room))) };
   }

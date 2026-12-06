@@ -5,7 +5,8 @@ import { directory } from '../protocol/directory.js';
 import { decode, different, insist, list, shape, slug, stable } from '../protocol/value.js';
 
 function member(raw) {
-  shape(raw, ['id', 'name', 'grants'], 'principal plan');
+  const grouped = raw && typeof raw === 'object' && !Array.isArray(raw) && Object.hasOwn(raw, 'group');
+  shape(raw, grouped ? ['id', 'name', 'grants', 'group'] : ['id', 'name', 'grants'], 'principal plan');
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const id = slug(raw.id, 'principal');
   return {

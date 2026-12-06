@@ -18,8 +18,10 @@ export function append(q, room, at, actor, event, reference, details) {
     room, number: (previous?.number ?? 0) + 1, occurred: at, actor, event, reference,
     details: stable(details), previous: previous?.digest ?? INITIAL,
   };
+  const linked = { ...row, digest: link(row) };
   q.run('INSERT INTO audit VALUES (?,?,?,?,?,?,?,?,?)',
-    room, row.number, at, actor, event, reference, row.details, row.previous, link(row));
+    room, linked.number, at, actor, event, reference, linked.details, linked.previous, linked.digest);
+  return linked;
 }
 
 function after(q, room, number, limit) {

@@ -2,11 +2,13 @@ import { auditPage, append } from '../journal/audit.js';
 import { lookupReceipt } from '../journal/receipts.js';
 import { reconcile } from '../journal/reconcile.js';
 import { blockPrincipal } from '../programme/access.js';
+import { deploy, standing } from '../programme/deployment.js';
 import { createEdition, readEdition } from '../programme/edition.js';
-import { playback } from '../programme/playback.js';
+import { playback, preview } from '../programme/playback.js';
 import { decide, reviewView, withdraw } from '../programme/publication.js';
 import { deliveryStatus } from '../programme/monitor.js';
 import { readiness, rundown } from '../programme/rundown.js';
+import { recordTrial } from '../programme/trial.js';
 import { insist, shape } from '../protocol/value.js';
 
 function draft(q, trust, request, now) {
@@ -46,7 +48,14 @@ const routes = {
     withdraw(q, room, document.principal, document.payload, now) },
   block: { role: 'operator', write: true, run: (q, trust, { room, document }, now) =>
     blockPrincipal(q, trust, room.id, document.principal, document.payload, now) },
-  playback: { role: 'player', run: (q, trust, { room, document }) => playback(q, room, trust.digest, document.payload) },
+  playback: { role: 'player', run: (q, trust, { room, document, identity }) =>
+    playback(q, room, trust.digest, identity.record.group ?? document.principal, document.payload) },
+  preview: { role: 'player', run: (q, trust, { room, document }) => preview(q, room, document.payload) },
+  trial: { role: 'player', write: true, run: (q, trust, { room, document, identity }, now) =>
+    recordTrial(q, room, document.principal, identity.record.group ?? document.principal, document.payload, now) },
+  deploy: { role: 'operator', write: true, run: (q, trust, { room, document }, now) =>
+    deploy(q, trust, room, document.principal, document.payload, now) },
+  standing: { role: 'operator', run: (q, trust, { room, document }) => standing(q, trust, room, document.payload) },
   receipt: { run: (q, trust, proof, now) => lookupReceipt(q, proof, now, name => action(name).role) },
   audit: { role: 'operator', run: audit },
   delivery: { role: 'operator', run: (q, trust, { room, document }) => deliveryStatus(q, room, document.payload) },

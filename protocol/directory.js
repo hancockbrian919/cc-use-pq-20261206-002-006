@@ -43,12 +43,16 @@ function unorderedGrants(raw, rooms) {
 }
 
 function principal(raw, rooms) {
-  shape(raw, ['id', 'name', 'key', 'grants'], 'principal');
+  const grouped = raw && typeof raw === 'object' && !Array.isArray(raw) && Object.hasOwn(raw, 'group');
+  shape(raw, grouped ? ['id', 'name', 'key', 'grants', 'group'] : ['id', 'name', 'key', 'grants'], 'principal');
   const publicKey = signer(raw.key);
   const record = {
     id: slug(raw.id, 'principal'), name: slug(raw.name, 'account owner'),
     key: raw.key, grants: unorderedGrants(raw.grants, rooms),
   };
+  // Players sharing a device group are deployed and trialed as one cohort. A
+  // principal without an explicit group is a group of its own.
+  if (grouped) record.group = slug(raw.group, 'device group');
   return { record, publicKey };
 }
 

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { insist } from '../protocol/value.js';
 
 const APP = 0x54435031;
-const VERSION = 1;
+const VERSION = 2;
 const schema = `
 CREATE TABLE identity (
   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -66,6 +66,40 @@ CREATE TABLE blocked (
   reason TEXT NOT NULL,
   PRIMARY KEY(room,principal)
 ) STRICT;
+CREATE TABLE device_groups (
+  room TEXT NOT NULL REFERENCES rooms(name),
+  name TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK(position >= 0),
+  updated INTEGER NOT NULL,
+  PRIMARY KEY(room,name)
+) STRICT;
+CREATE TABLE trials (
+  room TEXT NOT NULL REFERENCES rooms(name),
+  number INTEGER NOT NULL CHECK(number > 0),
+  name TEXT NOT NULL,
+  sequence INTEGER NOT NULL CHECK(sequence >= 0),
+  position INTEGER NOT NULL CHECK(position >= 0),
+  observed TEXT,
+  expected TEXT,
+  outcome TEXT NOT NULL CHECK(outcome IN ('shown','failed')),
+  actor TEXT NOT NULL,
+  occurred INTEGER NOT NULL,
+  PRIMARY KEY(room,number),
+  FOREIGN KEY(room,number) REFERENCES audit(room,number)
+) STRICT;
+CREATE TABLE deploys (
+  room TEXT NOT NULL REFERENCES rooms(name),
+  number INTEGER NOT NULL CHECK(number > 0),
+  name TEXT NOT NULL,
+  previous INTEGER NOT NULL CHECK(previous >= 0),
+  position INTEGER NOT NULL CHECK(position >= 0),
+  path TEXT NOT NULL CHECK(path IN ('hold','trial','recovery')),
+  trial INTEGER,
+  actor TEXT NOT NULL,
+  occurred INTEGER NOT NULL,
+  PRIMARY KEY(room,number),
+  FOREIGN KEY(room,number) REFERENCES audit(room,number)
+) STRICT;
 CREATE TABLE operations (
   principal TEXT NOT NULL,
   operation TEXT NOT NULL,
@@ -91,6 +125,8 @@ CREATE TABLE audit (
 CREATE INDEX published_cues ON cues(room,published) WHERE published IS NOT NULL;
 CREATE INDEX programme_editions ON editions(room,start_ms,end_ms);
 CREATE INDEX operation_evidence ON audit(room,actor,event,reference);
+CREATE INDEX group_trials ON trials(room,name,sequence);
+CREATE INDEX group_deploys ON deploys(room,name);
 `;
 
 function connect(path) {

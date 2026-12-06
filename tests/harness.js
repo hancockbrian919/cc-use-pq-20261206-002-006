@@ -24,11 +24,14 @@ export function topology(now, retention = 3) {
     ['manager', 'manager', [['operator', MAIN], ['operator', SIDE]]],
     ['screen', 'screen', [['player', MAIN], ['player', SIDE]]],
     ['other-screen', 'other-screen', [['player', SIDE]]],
+    ['screen-alpha', 'screen-alpha', [['player', MAIN], ['player', SIDE]], 'alpha'],
+    ['screen-beta', 'screen-beta', [['player', MAIN]], 'beta'],
   ];
   return {
     version: 1, service: 'sample-tour', rooms,
-    principals: operators.map(([id, name, grants]) => ({
-      id, name, grants: grants.map(([role, room]) => ({ room, role, from: now - 1000, until: now + 400_000 })),
+    principals: operators.map(([id, name, grants, group]) => ({
+      id, name, ...(group === undefined ? {} : { group }),
+      grants: grants.map(([role, room]) => ({ room, role, from: now - 1000, until: now + 400_000 })),
     })),
   };
 }
